@@ -8,17 +8,34 @@ import { DEFAULT_OPTIONS, runInvocation } from './puller';
  *
  * Env:
  *   TABLE_NAME             action store table
- *   LOG_GROUPS             comma-separated log group names
- *   LOG_GROUP_PREFIX       and/or a prefix to discover groups, e.g. /complao/
+ *   LOG_GROUPS             comma-separated log group names, e.g. /complao/prod
+ *   LOG_GROUP_PREFIX       and/or a prefix to discover groups, e.g. /complao/ (all environments)
  *   FILTER_PATTERN         CloudWatch filter, default "action_id"
  *   INITIAL_BACKFILL_DAYS  first-run lookback per group, default 14
  */
 const store = new DynamoStore({ tableName: required('TABLE_NAME') });
-const source = cloudWatchSource({
+const configured = {
   groups: (process.env.LOG_GROUPS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   prefix: process.env.LOG_GROUP_PREFIX || undefined,
-  filterPattern: process.env.FILTER_PATTERN || undefined,
-});
+};
+const cloudWatch = cloudWatchSource({ ...configured, filterPattern: process.env.FILTER_PATTERN || undefined });
+
+// Nothing to read is a misconfiguration, never a quiet minute: a prefix that matches no group
+// (`/complao/prod/` for the group `/complao/prod`) would otherwise leave the portal empty with
+// every run reporting success. Failing raises the IngestErrors alarm instead.
+const source: typeof cloudWatch = {
+  ...cloudWatch,
+  async listGroups() {
+    const groups = await cloudWatch.listGroups();
+    if (groups.length === 0) {
+      throw new Error(
+        `No log group to read: LOG_GROUPS=${JSON.stringify(configured.groups.join(','))}, ` +
+          `LOG_GROUP_PREFIX=${JSON.stringify(configured.prefix ?? '')}. Name the group exactly, e.g. /complao/prod.`,
+      );
+    }
+    return groups;
+  },
+};
 const options = {
   ...DEFAULT_OPTIONS,
   initialBackfillMs: Number(process.env.INITIAL_BACKFILL_DAYS ?? 14) * 86_400_000,

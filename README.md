@@ -61,10 +61,19 @@ docker build -t complao-action-log-portal .
 # 3. Table, ingester and portal
 npm run build -w @complao/ingest
 sam deploy -t infra/template.yaml --guided \
-  --parameter-overrides LogGroupPrefix=/complao/ PortalImageUri=<ecr-uri> PortalSecretArn=<arn> UserLookupUrl=<read-only lookup>
+  --parameter-overrides LogGroups=/complao/prod LogGroupPrefix="" PortalImageUri=<ecr-uri> PortalSecretArn=<arn> UserLookupUrl=<read-only lookup>
 ```
 
 Leave `PortalImageUri` empty to deploy only the table and ingester (Phase 0/1 data before the UI).
+
+**Which logs it reads.** Complao writes one log group per environment, `/complao/dev` and `/complao/prod`, in the same AWS account. A production portal reads **`/complao/prod` only**, which is the template's default: `LogGroups=/complao/prod` names the group exactly and `LogGroupPrefix` is empty. The ingester's role may read only the groups it is configured for.
+
+- Do not set `LogGroupPrefix=/complao/`: it matches both environments, and dev events would land in the store, which keeps everything (R17).
+- Do not set `LogGroupPrefix=/complao/prod/`: the group has no trailing slash, so the prefix matches nothing. The ingester fails when no group matches, which raises the `IngestErrors` alarm rather than leaving the portal quietly empty.
+- `--guided` saves the answers in `samconfig.toml`; check it holds `LogGroupPrefix=""` before a later redeploy.
+- After deploying, the ingester's own log should show `pull complete` with `"groups":1`.
+
+A dev portal is a separate stack with `LogGroups=/complao/dev`. Its table, function and service names are fixed in the template, so a second stack in the same account needs those made unique first.
 
 **User lookup (R15).** Names live in RDS. Set `USER_LOOKUP_FUNCTION` to a small lookup Lambda inside the database's VPC that takes `{"ids": [...]}` and returns `{"<id>": "<name>"}` from a read-only view; the portal invokes it and never connects to RDS. (`USER_LOOKUP_URL` still works for an HTTP endpoint with the same shape.) Names are cached in memory for 5 minutes and are never written to the store. If the lookup is down, the portal shows IDs instead of failing.
 

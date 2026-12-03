@@ -5,14 +5,22 @@ Description: >
   Lambda pulls them into a DynamoDB action store; the portal reads only that store.
 
 Parameters:
-  LogGroupPrefix:
-    Type: String
-    Default: /complao/
-    Description: Every log group under this prefix is read. Keep these groups at "Never expire" (R17).
   LogGroups:
     Type: String
+    Default: /complao/prod
+    Description: >
+      The log groups to read, by exact name, comma-separated with no spaces. Complao writes one
+      group per environment (/complao/dev, /complao/prod), so a production portal reads
+      /complao/prod alone. The ingester may read only these groups. Keep them at "Never
+      expire" (R17).
+  LogGroupPrefix:
+    Type: String
     Default: ''
-    Description: Optional comma-separated extra log group names outside the prefix.
+    Description: >
+      Optional. Also read every group whose name starts with this, e.g. /complao/ for all
+      environments. Leave empty for production: Complao's dev and prod groups share one AWS
+      account, and /complao/ would read both. Note /complao/prod/ (trailing slash) matches no
+      group, because the group is named /complao/prod.
   PortalImageUri:
     Type: String
     Default: ''
@@ -28,6 +36,8 @@ Parameters:
 
 Conditions:
   HasPortal: !Not [!Equals [!Ref PortalImageUri, '']]
+  HasLogGroups: !Not [!Equals [!Ref LogGroups, '']]
+  HasLogGroupPrefix: !Not [!Equals [!Ref LogGroupPrefix, '']]
 
 Globals:
   Function:
@@ -96,11 +106,31 @@ Resources:
             ScheduleExpression: rate(1 minute)
             RetryPolicy: { MaximumRetryAttempts: 0 }
       # R14: reads logs, writes only the action store. Nothing on any Complao application resource.
+      # It may read only the groups it is configured for, so a production portal cannot pull
+      # dev's events into its store even if the setting were changed by hand on the function.
       Policies:
         - Statement:
-            - Effect: Allow
-              Action: [logs:FilterLogEvents]
-              Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*
+            - !If
+              - HasLogGroups
+              - Effect: Allow
+                Action: [logs:FilterLogEvents]
+                # One ARN per name in LogGroups: "a,b" becomes ".../log-group:a:*", ".../log-group:b:*".
+                # Region and account are wildcards only because Fn::Join cannot build them into
+                # its separator; an identity policy reaches no other account's log groups.
+                Resource: !Split
+                  - ','
+                  - !Join
+                    - ''
+                    - - 'arn:aws:logs:*:*:log-group:'
+                      - !Join [':*,arn:aws:logs:*:*:log-group:', !Split [',', !Ref LogGroups]]
+                      - ':*'
+              - !Ref AWS::NoValue
+            - !If
+              - HasLogGroupPrefix
+              - Effect: Allow
+                Action: [logs:FilterLogEvents]
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroupPrefix}*
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action: [logs:DescribeLogGroups]
               Resource: '*'
