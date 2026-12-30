@@ -78,7 +78,7 @@ Deploy to dev first. The function's own log should then show `pull complete` wit
 
 Settings, the same everywhere (see `.env.example`):
 
-- `ADMIN_PASSWORD_HASH`, `ADMIN_TOTP_SECRET` and `SESSION_SECRET`: run `npm run setup:admin` to make them. Keep them only in the host's secret settings, never in this repo.
+- `ADMIN_PASSWORD_HASH`, `ADMIN_TOTP_SECRET` and `SESSION_SECRET`: run `npm run setup:admin` on your own computer to make them. It asks for a password, shows a code to scan with an authenticator app, and puts the settings on the clipboard (on a Mac) to paste into the host. Keep them nowhere else, and never in this repo.
 - `TABLE_NAME`, `TABLE_NAME_DEV` and `ACTION_LOG_REGION`.
 - `AWS_ROLE_ARN`, on Vercel only: the role from step 2.
 

@@ -34,7 +34,7 @@ export function loadEnv(e: NodeJS.ProcessEnv = process.env): Env {
     demo: e.DEMO === '1',
     authDisabled: e.AUTH_DISABLED === '1',
     adminEmail: (e.ADMIN_EMAIL ?? 'admin@complao.com').toLowerCase(),
-    adminPasswordHash: e.ADMIN_PASSWORD_HASH ?? '',
+    adminPasswordHash: (e.ADMIN_PASSWORD_HASH ?? '').replace(/^(['"])(.*)\1$/, '$2'), // some hosts keep a .env file's quotes
     totpSecret: e.ADMIN_TOTP_SECRET ?? '',
     sessionSecret: e.SESSION_SECRET ?? '',
     sessionHours: Number(e.SESSION_HOURS ?? 12),
