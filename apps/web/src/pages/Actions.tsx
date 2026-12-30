@@ -6,7 +6,8 @@ import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { rangeFromParams, RangePicker, rangeToParams, resolveRange, useDisplayNames } from '../components/bits';
 import { IncompleteBadge, STATUS_OPTIONS, StatusDot } from '../components/StatusBadge';
-import { api, qs, useLiveInterval, useMeta } from '../lib/api';
+import { apiForQuery, qs, useLiveInterval, useMeta } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { fmtMoney, fmtMs, fmtTime, shortId } from '../lib/format';
 import type { ActionListResponse, ActionRow, Names } from '../lib/types';
 
@@ -33,13 +34,12 @@ export function ActionsPage() {
   const setList = (key: string, v: string[]) => update((p) => (v.length ? p.set(key, v.join(',')) : p.delete(key)));
 
   const query = useInfiniteQuery({
-    queryKey: ['actions', { types, statuses, roles, actor, from, to }],
-    queryFn: ({ pageParam }) =>
-      api<ActionListResponse>(`/actions${qs({ from, to, type: types, status: statuses, role: roles, actor, limit: 50, cursor: pageParam as string | undefined })}`),
+    queryKey: environmentQueryKey('actions', { types, statuses, roles, actor, from, to }),
+    queryFn: ({ pageParam, queryKey }) =>
+      apiForQuery<ActionListResponse>(`/actions${qs({ from, to, type: types, status: statuses, role: roles, actor, limit: 50, cursor: pageParam as string | undefined })}`, queryKey),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.cursor ?? undefined,
     refetchInterval: live,
-    placeholderData: (prev) => prev,
   });
 
   const rows = useMemo(() => {

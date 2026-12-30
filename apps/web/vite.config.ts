@@ -16,12 +16,17 @@ const googleFonts: Plugin = {
 
 export default defineConfig(({ mode }) => {
   const preview = mode === 'preview-static';
+  const onReplit = Boolean(process.env.REPL_ID);
   return {
     plugins: [react(), ...(preview ? [googleFonts] : [])],
     // The static preview (npm run build:preview) uses relative asset paths so it can be hosted anywhere.
     base: preview ? './' : '/',
     resolve: preview ? { alias: [{ find: /^@fontsource\/.*\.css$/, replacement: noFonts }] } : undefined,
-    server: { port: 5173, proxy: { '/api': 'http://localhost:8787' } },
+    server: {
+      ...(onReplit ? { host: true, allowedHosts: true } : {}),
+      port: 5173,
+      proxy: { '/api': 'http://localhost:8787' },
+    },
     build: { chunkSizeWarningLimit: 2500, outDir: preview ? 'dist-preview' : 'dist' },
   };
 });

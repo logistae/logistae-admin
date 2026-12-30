@@ -14,14 +14,26 @@ import path from 'node:path';
 import { z } from 'zod';
 import { authRouter } from './auth';
 import type { Env } from './env';
-import { collectUserIds, type NameResolver } from './names';
+import { collectUserIds, idResolver, type NameResolver } from './names';
 import { caseLanes, liveView, listSessions, sessionDetail } from './live';
 import { actionDetail, componentDrilldown, componentHealth, journey, listActions, PERIODS, stepsByArea, type Period } from './queries';
 
 const TRACE_ID = /^[0-9a-f]{32}$/i;
 const TRACEPARENT = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+type Environment = 'production' | 'dev';
+type Stores = Partial<Record<Environment, ActionStore>>;
+type NameResolvers = Partial<Record<Environment, NameResolver>>;
+type ApiContext = { environment: Environment; store: ActionStore; names: NameResolver };
 
-export function createApp(env: Env, store: ActionStore, names: NameResolver) {
+export function createApp(
+  env: Env,
+  storesOrStore: Stores | ActionStore,
+  namesOrResolvers: NameResolvers | NameResolver,
+) {
+  const stores: Stores = 'getConfig' in storesOrStore ? { production: storesOrStore } : storesOrStore;
+  const resolvers: NameResolvers = 'resolve' in namesOrResolvers ? { production: namesOrResolvers } : namesOrResolvers;
+  const environments = (['production', 'dev'] as const).filter((name) => Boolean(stores[name]));
+  const context = (res: Response) => res.locals as ApiContext;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -40,21 +52,40 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
 
   const api = express.Router();
   api.use(requireSession);
+  api.use((req, res, next) => {
+    const raw = req.get('X-Environment');
+    const selected = (raw ?? 'production').trim().toLowerCase();
+    if (selected !== 'production' && selected !== 'dev') {
+      return res.status(400).json({ error: `Unknown environment "${raw}". Use "production" or "dev".` });
+    }
+    const environment = selected as Environment;
+    const selectedStore = stores[environment];
+    if (!selectedStore) {
+      return res.status(400).json({ error: `The ${environment === 'dev' ? 'Dev' : 'Production'} environment is not configured.` });
+    }
+    res.locals = {
+      environment,
+      store: selectedStore,
+      names: resolvers[environment] ?? idResolver,
+    } satisfies ApiContext;
+    next();
+  });
   api.use((_req, res, next) => {
     res.set('cache-control', 'no-store');
     next();
   });
 
-  const config = () => store.getConfig();
-
   // ---------------------------------------------------------------- meta
   api.get('/meta', async (_req, res) => {
+    const { store, environment } = context(res);
+    const config = () => store.getConfig();
     const [types, components, roles, cfg, pull] = await Promise.all([store.listRegistry('type'), store.listRegistry('component'), store.listRegistry('role'), config(), store.getPull()]);
-    res.json({ types, components, roles, config: cfg, pull, serverTime: new Date().toISOString(), demo: env.demo });
+    res.json({ types, components, roles, config: cfg, pull, serverTime: new Date().toISOString(), demo: env.demo, environment, environments });
   });
 
   // ---------------------------------------------------------------- search (R5)
   api.get('/search', async (req, res) => {
+    const { store } = context(res);
     const raw = String(req.query.q ?? '').trim();
     const tp = TRACEPARENT.exec(raw);
     const q = (tp ? tp[1] : raw).toLowerCase();
@@ -71,6 +102,7 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
 
   // ---------------------------------------------------------------- action list (R4)
   api.get('/actions', async (req, res) => {
+    const { store, names } = context(res);
     const q = z
       .object({
         from: z.string().datetime().optional(),
@@ -86,7 +118,7 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
       .parse(req.query);
     const to = q.to ?? new Date().toISOString();
     const from = q.from ?? new Date(Date.now() - 86_400_000).toISOString();
-    const cfg = await config();
+    const cfg = await store.getConfig();
     const result = await listActions(store, cfg, {
       from,
       to,
@@ -104,9 +136,10 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
 
   // ---------------------------------------------------------------- action detail (R6, R16)
   api.get('/actions/:id', async (req, res) => {
+    const { store, names } = context(res);
     const id = String(req.params.id).toLowerCase();
     if (!TRACE_ID.test(id)) return res.status(400).json({ error: 'Action IDs are 32 hex characters.' });
-    const cfg = await config();
+    const cfg = await store.getConfig();
     const detail = await actionDetail(store, cfg, id);
     if (!detail) return res.status(404).json({ error: 'No action with that ID yet. It may appear after the next pull.' });
     if (req.query.refresh !== '1') await store.recordView(id, new Date().toISOString());
@@ -116,7 +149,8 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
 
   // ---------------------------------------------------------------- journey (R18)
   api.get('/cases/:caseId', async (req, res) => {
-    const cfg = await config();
+    const { store, names } = context(res);
+    const cfg = await store.getConfig();
     const j = await journey(store, cfg, String(req.params.caseId));
     if (!j.actions.length) return res.status(404).json({ error: 'No actions carry that case ID.' });
     const lanes = await caseLanes(store, cfg, String(req.params.caseId));
@@ -125,13 +159,15 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
 
   // ---------------------------------------------------------------- live and sessions (R22, R23)
   api.get('/live', async (req, res) => {
+    const { store, names } = context(res);
     const minutes = Math.min(Math.max(Number(req.query.minutes ?? 30), 5), 240);
-    const v = await liveView(store, await config(), minutes);
+    const v = await liveView(store, await store.getConfig(), minutes);
     const ids = [...v.groups.flatMap((g) => g.lanes.map((l) => l.actorId)), ...v.sessions.map((s) => s.actorId ?? '')];
     res.json({ ...v, names: await names.resolve(ids) });
   });
 
   api.get('/sessions', async (req, res) => {
+    const { store, names } = context(res);
     const q = z
       .object({
         from: z.string().datetime().optional(),
@@ -143,7 +179,7 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
         cursor: z.string().optional(),
       })
       .parse(req.query);
-    const r = await listSessions(store, await config(), {
+    const r = await listSessions(store, await store.getConfig(), {
       from: q.from ?? new Date(Date.now() - 86_400_000).toISOString(),
       to: q.to ?? new Date().toISOString(),
       statuses: q.status?.split(',').filter(Boolean) as never,
@@ -156,7 +192,8 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
   });
 
   api.get('/sessions/:id', async (req, res) => {
-    const d = await sessionDetail(store, await config(), String(req.params.id));
+    const { store, names } = context(res);
+    const d = await sessionDetail(store, await store.getConfig(), String(req.params.id));
     if (!d) return res.status(404).json({ error: 'No session with that ID yet. It may appear after the next pull.' });
     res.json({ ...d, names: await names.resolve([d.session.actorId ?? '']) });
   });
@@ -165,17 +202,20 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
   const period = (v: unknown): Period => (typeof v === 'string' && v in PERIODS ? (v as Period) : '24h');
 
   api.get('/health', async (req, res) => {
-    const cfg = await config();
+    const { store } = context(res);
+    const cfg = await store.getConfig();
     const p = period(req.query.period);
     res.json({ period: p, rows: await componentHealth(store, cfg, p), thresholds: { slowStepMs: cfg.slowStepMs } });
   });
 
   api.get('/health/:component', async (req, res) => {
+    const { store } = context(res);
     const d = await componentDrilldown(store, String(req.params.component), period(req.query.period));
     res.json(d);
   });
 
   api.get('/cost', async (req, res) => {
+    const { store } = context(res);
     const days = Math.min(Math.max(Number(req.query.days ?? 14), 1), 90);
     const to = new Date();
     const from = new Date(to.getTime() - (days - 1) * 86_400_000);
@@ -194,6 +234,7 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
 
   // ---------------------------------------------------------------- logs by area (R8)
   api.get('/steps', async (req, res) => {
+    const { store, names } = context(res);
     const q = z
       .object({
         component: z.string().min(1),
@@ -224,9 +265,10 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
   });
 
   // ---------------------------------------------------------------- settings (R9, R12, R20, R21)
-  api.get('/settings/pull', async (_req, res) => res.json(await store.getPull()));
+  api.get('/settings/pull', async (_req, res) => res.json(await context(res).store.getPull()));
 
   api.put('/settings/pull', async (req, res) => {
+    const { store } = context(res);
     const body = z
       .object({ intervalSeconds: z.number().int().min(MIN_INTERVAL_SECONDS).max(MAX_INTERVAL_SECONDS), paused: z.boolean() })
       .safeParse(req.body);
@@ -246,8 +288,9 @@ export function createApp(env: Env, store: ActionStore, names: NameResolver) {
     currency: z.object({ primary: z.enum(['AUD', 'USD']), usdToAud: z.number().positive(), showSecondary: z.boolean() }),
   });
 
-  api.get('/settings/config', async (_req, res) => res.json(await config()));
+  api.get('/settings/config', async (_req, res) => res.json(await context(res).store.getConfig()));
   api.put('/settings/config', async (req, res) => {
+    const { store } = context(res);
     const body = configSchema.safeParse(req.body);
     if (!body.success) return res.status(400).json({ error: body.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
     const cfg: PortalConfig = { ...DEFAULT_CONFIG, ...body.data };

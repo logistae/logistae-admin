@@ -16,9 +16,11 @@ npm install
 npm run demo        # API on :8787, portal on http://localhost:5173
 ```
 
-Demo mode fills a simulated CloudWatch log group with a week of realistic traffic. People sign in, act in a role and take turns on audits, and five audits are always in progress so the Live view has something to show. The real puller reads it into an in-memory store, using the same checkpoint, overlap and pause logic as the Lambda. New actions keep arriving every 20 seconds. The demo data includes all six action types, nested Bedrock calls, wrong passwords, throttles, model errors, multi-day registration journeys, one stalled audit, one action with a lost event (Incomplete), and a never-seen-before `Test` action type (R12). Sign-in is skipped in demo mode.
+Demo mode fills separate simulated Production and Dev log groups and in-memory stores. The Production and Dev selector switches every portal view between them; their audits, people, IDs and settings stay separate. Dev uses fewer simulated events and Dev-prefixed people names. The real puller reads each log group into its own store, using the same checkpoint, overlap and pause logic as the Lambda. Sign-in is skipped in demo mode.
 
-**Static preview:** `npm run build:preview -w @complao/web` builds a version that runs entirely in the browser. The demo data, simulator and puller all run in the page, so you can host it on Vercel, Netlify or S3 with no backend. It's for showing people, not for real data.
+**Static preview:** `npm run build:preview -w @complao/web` builds a version that runs entirely in the browser. It has the same separate Production and Dev demo stores and is for showing people, not for real data.
+
+The selected environment is remembered for the current browser tab. A new tab starts in Production. On a deployed portal, Dev is available only when `TABLE_NAME_DEV` is configured; Dev names use `USER_LOOKUP_FUNCTION_DEV` when configured and otherwise display IDs.
 
 ## What's in the repo
 
@@ -27,7 +29,7 @@ Demo mode fills a simulated CloudWatch log group with a week of realistic traffi
 | `packages/core` | Event schema (Appendix A), status rules (R7), latency histograms, cost, and the `ActionStore` interface with two implementations: `DynamoStore` (Appendix B key design) and `MemoryStore` (demo and tests) |
 | `packages/logger` | **Phase 0** library for Complao's services. `startAction`, `step`, `continueAction` (from `traceparent`), `bedrockUsage`. Writes never throw or block (R2). |
 | `apps/ingest` | The scheduled Lambda (section 6.3). Reads each log group from its checkpoint, minus a 2-minute overlap, catches up in bounded windows, honours pause and interval, and pulls twice a minute at the 30-second setting. |
-| `apps/api` | Express API with password + TOTP sign-in (R13). It resolves user IDs to names at read time (R15), records views (R16), and holds the queries behind every view. |
+| `apps/api` | Express API with password + TOTP sign-in (R13). It resolves user IDs to names at read time (R15), records views (R16), and routes each request to its selected environment's store. |
 | `apps/web` | React portal: Mantine 8, mantine-datatable, Mantine Charts, TanStack Query |
 | `infra/template.yaml` | SAM template: table and GSIs with no TTL, the Lambda (reserved concurrency 1, every minute), scoped IAM roles (R14), and App Runner for the portal |
 | `tests/` | Acceptance tests mapped to R-numbers (including R22 to R24 for sessions and Live), plus a DynamoDB-emulator run that checks `DynamoStore` gives the same output as `MemoryStore` for every view |
@@ -76,6 +78,8 @@ Leave `PortalImageUri` empty to deploy only the table and ingester (Phase 0/1 da
 A dev portal is a separate stack with `LogGroups=/complao/dev`. Its table, function and service names are fixed in the template, so a second stack in the same account needs those made unique first.
 
 **User lookup (R15).** Names live in RDS. Set `USER_LOOKUP_FUNCTION` to a small lookup Lambda inside the database's VPC that takes `{"ids": [...]}` and returns `{"<id>": "<name>"}` from a read-only view; the portal invokes it and never connects to RDS. (`USER_LOOKUP_URL` still works for an HTTP endpoint with the same shape.) Names are cached in memory for 5 minutes and are never written to the store. If the lookup is down, the portal shows IDs instead of failing.
+
+The API keeps Production on `TABLE_NAME` and enables Dev only when `TABLE_NAME_DEV` is set. Every signed-in data request uses `X-Environment: production|dev`; an omitted header selects Production. Unknown or unconfigured values return HTTP 400 rather than falling back. Dev name lookup is independent: set `USER_LOOKUP_FUNCTION_DEV` only when the portal should resolve Dev identities.
 
 **Log retention (R17).** The action store has no TTL. Set the Complao log groups to *Never expire*.
 

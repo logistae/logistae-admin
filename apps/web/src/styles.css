@@ -26,6 +26,19 @@ body {
 .app-main {
   background: var(--paper);
 }
+.environment-switch {
+  flex: none;
+}
+.dev-environment-banner {
+  margin: 0 0 18px;
+  padding: 10px 14px;
+  border: 1px solid #f0bd5b;
+  border-radius: 8px;
+  background: #fff4d6;
+  color: #63420b;
+  font-size: 14px;
+  font-weight: 600;
+}
 
 .brand {
   display: inline-flex;
@@ -44,6 +57,19 @@ body {
   align-items: center;
   gap: 10px;
   white-space: nowrap;
+}
+
+@media (max-width: 575px) {
+  .environment-switch {
+    max-width: 136px;
+  }
+  .environment-switch .mantine-SegmentedControl-label {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+  .pull-status {
+    gap: 4px;
+  }
 }
 
 .page-head {

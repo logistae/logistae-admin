@@ -6,7 +6,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ActionDrawer } from '../components/ActionDrawer';
 import { IdText, useDisplayNames } from '../components/bits';
 import { Lanes, type LaneGroupView } from '../components/Lanes';
-import { api, useMeta } from '../lib/api';
+import { apiForQuery, useMeta } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { fromNow } from '../lib/format';
 import type { LaneItem, LiveResponse } from '../lib/types';
 
@@ -38,10 +39,9 @@ export function LivePage() {
   }, [clock]);
 
   const q = useQuery({
-    queryKey: ['live', minutes],
-    queryFn: () => api<LiveResponse>(`/live?minutes=${minutes}`),
+    queryKey: environmentQueryKey('live', minutes),
+    queryFn: ({ queryKey }) => apiForQuery<LiveResponse>(`/live?minutes=${minutes}`, queryKey),
     refetchInterval: hovering || selected ? false : 15_000,
-    placeholderData: (p) => p,
   });
 
   const set = (k: string, v: string | null) => {

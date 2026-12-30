@@ -3,17 +3,20 @@
  * puller and query code as the Node server; only the HTTP layer is swapped for this router.
  */
 import { DEFAULT_CONFIG, MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS, MemoryStore, type ActionStatus, type PortalConfig } from '@complao/core/browser';
-import { demoNames, startDemo } from '../../../api/src/demo/demo';
+import { createDemoRuntime, type DemoEnvironment } from '../../../api/src/demo/demo';
 import { collectUserIds } from '../../../api/src/names';
 import { caseLanes, liveView, listSessions, sessionDetail } from '../../../api/src/live';
 import { actionDetail, componentDrilldown, componentHealth, journey, listActions, PERIODS, stepsByArea, type Period } from '../../../api/src/queries';
 
-const store = new MemoryStore();
-const names = demoNames;
+const stores: Record<DemoEnvironment, MemoryStore> = { production: new MemoryStore(), dev: new MemoryStore() };
+const runtimes = { production: createDemoRuntime('production'), dev: createDemoRuntime('dev') };
 let ready: Promise<void> | null = null;
 
 export function boot() {
-  ready ??= startDemo(store, 7, () => {});
+  ready ??= Promise.all([
+    runtimes.production.start(stores.production, 7, () => {}),
+    runtimes.dev.start(stores.dev, 3, () => {}),
+  ]).then(() => undefined);
   return ready;
 }
 
@@ -30,8 +33,10 @@ const TRACE_ID = /^[0-9a-f]{32}$/i;
 const TRACEPARENT = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/i;
 const period = (v: string | null): Period => (v && v in PERIODS ? (v as Period) : '24h');
 
-export async function localApi(path: string, method = 'GET', body?: unknown): Promise<unknown> {
+export async function localApi(path: string, method = 'GET', body?: unknown, environment: DemoEnvironment = 'production'): Promise<unknown> {
   await boot();
+  const store = stores[environment];
+  const names = runtimes[environment].names;
   const url = new URL(path, 'http://local');
   const q = url.searchParams;
   const p = url.pathname;
@@ -43,7 +48,7 @@ export async function localApi(path: string, method = 'GET', body?: unknown): Pr
 
   if (p === '/meta') {
     const [types, components, roles, pull] = await Promise.all([store.listRegistry('type'), store.listRegistry('component'), store.listRegistry('role'), store.getPull()]);
-    return { types, components, roles, config: cfg, pull, serverTime: new Date().toISOString(), demo: true };
+    return { types, components, roles, config: cfg, pull, serverTime: new Date().toISOString(), demo: true, environment, environments: ['production', 'dev'] };
   }
 
   if (p === '/search') {

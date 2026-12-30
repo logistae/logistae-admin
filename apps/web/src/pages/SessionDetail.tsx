@@ -6,7 +6,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ActionDrawer } from '../components/ActionDrawer';
 import { IdText, useDisplayNames } from '../components/bits';
 import { IncompleteBadge, SessionStatusDot, STATUS_META, StatusDot } from '../components/StatusBadge';
-import { api, useLiveInterval } from '../lib/api';
+import { apiForQuery, useLiveInterval } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { fmtMs, fmtTimeSec, fmtWait } from '../lib/format';
 import type { SessionDetailResponse } from '../lib/types';
 
@@ -17,8 +18,8 @@ export function SessionDetailPage() {
   const dn = useDisplayNames();
   const [open, setOpen] = useState<{ actionId: string; caseId: string | null } | null>(null);
   const q = useQuery({
-    queryKey: ['session', id],
-    queryFn: () => api<SessionDetailResponse>(`/sessions/${encodeURIComponent(id)}`),
+    queryKey: environmentQueryKey('session', id),
+    queryFn: ({ queryKey }) => apiForQuery<SessionDetailResponse>(`/sessions/${encodeURIComponent(id)}`, queryKey),
     refetchInterval: (query) => (query.state.data && ['active', 'idle'].includes(query.state.data.session.status) ? live : false),
   });
 
