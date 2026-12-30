@@ -6,7 +6,8 @@ import dayjs from 'dayjs';
 import { DataTable } from 'mantine-datatable';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDisplayNames } from '../components/bits';
-import { api, useLiveInterval, useMeta } from '../lib/api';
+import { apiForQuery, useLiveInterval, useMeta } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { deltaPct, fmtCount, fmtMoney, fmtMs, fmtPct, fmtTime, moneyPrimary } from '../lib/format';
 import type { CostResponse, HealthRow, StepRecord } from '../lib/types';
 
@@ -25,10 +26,9 @@ export function HealthPage() {
   const { data: meta } = useMeta();
 
   const q = useQuery({
-    queryKey: ['health', period],
-    queryFn: () => api<{ rows: HealthRow[]; thresholds: { slowStepMs: number } }>(`/health?period=${period}`),
+    queryKey: environmentQueryKey('health', period),
+    queryFn: ({ queryKey }) => apiForQuery<{ rows: HealthRow[]; thresholds: { slowStepMs: number } }>(`/health?period=${period}`, queryKey),
     refetchInterval: live,
-    placeholderData: (p) => p,
   });
   const rows = q.data?.rows ?? [];
   const degraded = rows.filter((r) => r.degraded);
@@ -190,8 +190,8 @@ function Drill({ component, period, onClose }: { component: string | null; perio
   const dn = useDisplayNames();
   const navigate = useNavigate();
   const q = useQuery({
-    queryKey: ['drill', component, period],
-    queryFn: () => api<{ failed: StepRecord[]; slowest: StepRecord[]; scanned: number }>(`/health/${encodeURIComponent(component!)}?period=${period}`),
+    queryKey: environmentQueryKey('drill', component, period),
+    queryFn: ({ queryKey }) => apiForQuery<{ failed: StepRecord[]; slowest: StepRecord[]; scanned: number }>(`/health/${encodeURIComponent(component!)}?period=${period}`, queryKey),
     enabled: Boolean(component),
   });
   const label = PERIODS.find((p) => p.value === period)?.label.toLowerCase();
@@ -264,7 +264,7 @@ function Drill({ component, period, onClose }: { component: string | null; perio
 function AiCost() {
   const { data: meta } = useMeta();
   const currency = meta?.config.currency;
-  const q = useQuery({ queryKey: ['cost'], queryFn: () => api<CostResponse>('/cost?days=14'), refetchInterval: 120_000 });
+  const q = useQuery({ queryKey: environmentQueryKey('cost'), queryFn: ({ queryKey }) => apiForQuery<CostResponse>('/cost?days=14', queryKey), refetchInterval: 120_000 });
   if (!q.data) return null;
   const c = q.data;
   const change = c.previousWeek ? (c.week - c.previousWeek) / c.previousWeek : null;

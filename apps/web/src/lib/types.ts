@@ -2,6 +2,8 @@ import type { ActionStatus, PortalConfig, PullSetting, SessionStatus, StepStatus
 export type { ActionStatus, PortalConfig, PullSetting, SessionStatus, StepStatus };
 
 export interface Meta {
+  environment: 'production' | 'dev';
+  environments: ('production' | 'dev')[];
   types: string[];
   components: string[];
   roles: string[];

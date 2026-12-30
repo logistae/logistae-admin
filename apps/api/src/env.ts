@@ -2,6 +2,7 @@ export interface Env {
   port: number;
   store: 'dynamo' | 'memory';
   tableName: string;
+  tableNameDev?: string;
   dynamoEndpoint?: string;
   demo: boolean;
   authDisabled: boolean;
@@ -13,6 +14,7 @@ export interface Env {
   userLookupUrl?: string;
   /** Name of the lookup Lambda that reads names from RDS (takes precedence over the URL). */
   userLookupFunction?: string;
+  userLookupFunctionDev?: string;
   userLookupToken?: string;
   production: boolean;
   webDist?: string;
@@ -24,6 +26,7 @@ export function loadEnv(e: NodeJS.ProcessEnv = process.env): Env {
     port: Number(e.PORT ?? 8787),
     store: e.STORE === 'memory' ? 'memory' : 'dynamo',
     tableName: e.TABLE_NAME ?? 'complao-action-log',
+    tableNameDev: e.TABLE_NAME_DEV || undefined,
     dynamoEndpoint: e.DYNAMODB_ENDPOINT || undefined,
     demo: e.DEMO === '1',
     authDisabled: e.AUTH_DISABLED === '1',
@@ -34,6 +37,7 @@ export function loadEnv(e: NodeJS.ProcessEnv = process.env): Env {
     sessionHours: Number(e.SESSION_HOURS ?? 12),
     userLookupUrl: e.USER_LOOKUP_URL || undefined,
     userLookupFunction: e.USER_LOOKUP_FUNCTION || undefined,
+    userLookupFunctionDev: e.USER_LOOKUP_FUNCTION_DEV || undefined,
     userLookupToken: e.USER_LOOKUP_TOKEN || undefined,
     production,
     webDist: e.WEB_DIST || undefined,

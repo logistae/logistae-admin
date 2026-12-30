@@ -6,7 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { IdText, useDisplayNames } from '../components/bits';
 import { IncompleteBadge, STATUS_META, StatusDot } from '../components/StatusBadge';
-import { api, useMeta } from '../lib/api';
+import { apiForQuery, useMeta } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { fmtMoney, fmtMs, fmtTimeSec, fmtWait } from '../lib/format';
 import type { JourneyResponse } from '../lib/types';
 
@@ -17,7 +18,7 @@ export function JourneyPage() {
   const { data: meta } = useMeta();
   const navigate = useNavigate();
   const [open, setOpen] = useState<{ actionId: string; sessionId: string | null } | null>(null);
-  const q = useQuery({ queryKey: ['case', caseId], queryFn: () => api<JourneyResponse>(`/cases/${encodeURIComponent(caseId)}`) });
+  const q = useQuery({ queryKey: environmentQueryKey('case', caseId), queryFn: ({ queryKey }) => apiForQuery<JourneyResponse>(`/cases/${encodeURIComponent(caseId)}`, queryKey) });
 
   if (q.isLoading) return <Loader m="xl" />;
   if (q.isError || !q.data) return <Alert color="gray">{(q.error as Error)?.message}</Alert>;

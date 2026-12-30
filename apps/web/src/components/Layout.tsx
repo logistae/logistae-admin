@@ -1,4 +1,4 @@
-import { AppShell, Badge, Burger, Group, NavLink, Stack, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import { AppShell, Badge, Burger, Group, NavLink, SegmentedControl, Stack, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { useDisclosure, useInterval } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconActivityHeartbeat, IconBroadcast, IconListDetails, IconLogout, IconSearch, IconSettings } from '@tabler/icons-react';
@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { NavLink as RouterLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, LOCAL_DEMO, useMeta } from '../lib/api';
+import { getEnvironment, setEnvironment, useEnvironment } from '../lib/environment';
 import { fmtTimeSec, fromNow } from '../lib/format';
 
 const NAV = [
@@ -18,7 +19,16 @@ const NAV = [
 export function Layout() {
   const [opened, { toggle, close }] = useDisclosure();
   const location = useLocation();
+  const navigate = useNavigate();
+  const environment = useEnvironment();
+  const { data: meta } = useMeta();
   useEffect(close, [location.pathname, close]);
+
+  const changeEnvironment = (value: string) => {
+    if (value !== 'production' && value !== 'dev') return;
+    setEnvironment(value);
+    if (/^\/(?:actions\/[^/]+|cases\/.+|sessions\/[^/]+)$/.test(location.pathname)) navigate('/live');
+  };
 
   return (
     <AppShell header={{ height: 60 }} navbar={{ width: 232, breakpoint: 'sm', collapsed: { mobile: !opened } }} padding="lg">
@@ -37,6 +47,19 @@ export function Layout() {
               </span>
             </UnstyledButton>
           </Group>
+          {meta?.environments.includes('dev') && (
+            <SegmentedControl
+              aria-label="Environment"
+              size="xs"
+              data={[
+                { value: 'production', label: 'Production' },
+                { value: 'dev', label: 'Dev' },
+              ]}
+              value={environment}
+              onChange={changeEnvironment}
+              className="environment-switch"
+            />
+          )}
           <GlobalSearch />
           <PullStatus />
         </Group>
@@ -61,7 +84,12 @@ export function Layout() {
       </AppShell.Navbar>
 
       <AppShell.Main className="app-main">
-        <Outlet />
+        {environment === 'dev' && (
+          <div className="dev-environment-banner" role="status">
+            Dev environment. These are not production audits.
+          </div>
+        )}
+        <Outlet key={environment} />
       </AppShell.Main>
     </AppShell>
   );
@@ -78,7 +106,13 @@ function GlobalSearch() {
     if (!v) return;
     setBusy(true);
     try {
-      const r = await api<{ kind: 'action' | 'case' | 'none'; actionId?: string; caseId?: string }>(`/search?q=${encodeURIComponent(v)}`);
+      const requestedEnvironment = getEnvironment();
+      const r = await api<{ kind: 'action' | 'case' | 'none'; actionId?: string; caseId?: string }>(
+        `/search?q=${encodeURIComponent(v)}`,
+        undefined,
+        requestedEnvironment,
+      );
+      if (requestedEnvironment !== getEnvironment()) return;
       if (r.kind === 'action') navigate(`/actions/${r.actionId}`);
       else if (r.kind === 'case') navigate(`/cases/${encodeURIComponent(r.caseId!)}`);
       else notifications.show({ color: 'gray', title: 'Nothing found', message: 'No action or case has that ID. A new action appears after the next log pull.' });

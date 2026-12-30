@@ -38,7 +38,8 @@ npx tsx local/table.ts
 # NODE_ENV=production). No name lookup yet, so people show as their user IDs.
 export STORE=dynamo DEMO=0 AUTH_DISABLED=1
 
+# Keep the real-log portal loopback-only, even when this script runs inside Replit.
 npx concurrently -k -n pull,api,web -c yellow,blue,magenta \
   "AWS_ENDPOINT_URL_DYNAMODB=$DYNAMODB_ENDPOINT npx tsx local/pull.ts" \
   "npm run dev -w @complao/api" \
-  "npm run dev -w @complao/web"
+  "env -u REPL_ID npm run dev -w @complao/web"

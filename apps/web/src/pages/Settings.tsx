@@ -4,6 +4,7 @@ import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, useMeta } from '../lib/api';
+import { environmentQueryKeyFor, useEnvironment } from '../lib/environment';
 import { fmtTimeSec, fromNow } from '../lib/format';
 import type { PortalConfig, PullSetting } from '../lib/types';
 
@@ -19,24 +20,25 @@ const INTERVALS = [
 
 export function SettingsPage() {
   const { data: meta } = useMeta();
+  const environment = useEnvironment();
   if (!meta) return null;
   return (
     <Stack gap="lg" maw={860}>
       <div>
         <Title order={1}>Settings</Title>
         <Text c="dimmed" size="sm" mt={4}>
-          These settings change what the portal shows. None of them touch the Complao platform.
+          These settings belong to the {environment === 'dev' ? 'Dev' : 'Production'} environment. They change what the portal shows and do not touch the Complao platform.
         </Text>
       </div>
-      <PullCard pull={meta.pull} />
-      <ConfigCards config={meta.config} types={meta.types} components={meta.components} />
+      <PullCard pull={meta.pull} environment={environment} />
+      <ConfigCards config={meta.config} types={meta.types} components={meta.components} environment={environment} />
     </Stack>
   );
 }
 
 // ---------------------------------------------------------------- R9
 
-function PullCard({ pull }: { pull: PullSetting }) {
+function PullCard({ pull, environment }: { pull: PullSetting; environment: 'production' | 'dev' }) {
   const qc = useQueryClient();
   const [interval, setInterval] = useState(String(pull.intervalSeconds));
   const [paused, setPaused] = useState(pull.paused);
@@ -48,9 +50,9 @@ function PullCard({ pull }: { pull: PullSetting }) {
   const options = INTERVALS.some((i) => i.value === interval) ? INTERVALS : [...INTERVALS, { value: interval, label: `${interval} seconds` }];
 
   const save = useMutation({
-    mutationFn: () => api<PullSetting>('/settings/pull', { method: 'PUT', json: { intervalSeconds: Number(interval), paused } }),
+    mutationFn: () => api<PullSetting>('/settings/pull', { method: 'PUT', json: { intervalSeconds: Number(interval), paused } }, environment),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['meta'] });
+      qc.invalidateQueries({ queryKey: environmentQueryKeyFor(environment, 'meta') });
       notifications.show({ color: 'green', message: paused ? 'Log pull paused.' : 'Log pull setting saved. It applies from the next scheduled run.' });
     },
     onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
@@ -94,7 +96,7 @@ function Info({ label, value, danger }: { label: string; value: string; danger?:
 
 // ---------------------------------------------------------------- R7, R12, R20, R21
 
-function ConfigCards({ config, types, components }: { config: PortalConfig; types: string[]; components: string[] }) {
+function ConfigCards({ config, types, components, environment }: { config: PortalConfig; types: string[]; components: string[]; environment: 'production' | 'dev' }) {
   const qc = useQueryClient();
   const [cfg, setCfg] = useState<PortalConfig>(config);
   useEffect(() => setCfg(config), [config]);
@@ -107,9 +109,9 @@ function ConfigCards({ config, types, components }: { config: PortalConfig; type
     });
 
   const save = useMutation({
-    mutationFn: () => api<PortalConfig>('/settings/config', { method: 'PUT', json: cfg }),
+    mutationFn: () => api<PortalConfig>('/settings/config', { method: 'PUT', json: cfg }, environment),
     onSuccess: () => {
-      qc.invalidateQueries();
+      qc.invalidateQueries({ queryKey: environmentQueryKeyFor(environment) });
       notifications.show({ color: 'green', message: 'Settings saved.' });
     },
     onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),

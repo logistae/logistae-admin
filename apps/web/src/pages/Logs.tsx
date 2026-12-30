@@ -6,7 +6,8 @@ import { DataTable } from 'mantine-datatable';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { rangeFromParams, RangePicker, rangeToParams, resolveRange, useDisplayNames } from '../components/bits';
-import { api, qs, useLiveInterval, useMeta } from '../lib/api';
+import { apiForQuery, qs, useLiveInterval, useMeta } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { fmtMs, fmtTimeSec, shortId } from '../lib/format';
 import type { Names, StepRecord } from '../lib/types';
 
@@ -57,10 +58,10 @@ export function LogsPage() {
 
   const filters = { component, status, failedFirst, from, to, stepName: params.get('step') ?? '', code: params.get('code') ?? '', actionId: params.get('action') ?? '' };
   const query = useInfiniteQuery({
-    queryKey: ['steps', filters],
+    queryKey: environmentQueryKey('steps', filters),
     enabled: Boolean(component),
-    queryFn: ({ pageParam }) =>
-      api<StepsResponse>(
+    queryFn: ({ pageParam, queryKey }) =>
+      apiForQuery<StepsResponse>(
         `/steps${qs({
           component,
           from,
@@ -73,11 +74,11 @@ export function LogsPage() {
           limit: 100,
           cursor: pageParam as string | undefined,
         })}`,
+        queryKey,
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (l) => l.cursor ?? undefined,
     refetchInterval: live,
-    placeholderData: (p) => p,
   });
 
   const rows = useMemo(() => (query.data?.pages ?? []).flatMap((p) => p.items), [query.data]);

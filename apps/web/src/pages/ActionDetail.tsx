@@ -5,7 +5,8 @@ import { Fragment, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { IdText, useDisplayNames } from '../components/bits';
 import { IncompleteBadge, StatusBadge } from '../components/StatusBadge';
-import { api, useLiveInterval, useMeta } from '../lib/api';
+import { apiForQuery, useLiveInterval, useMeta } from '../lib/api';
+import { environmentQueryKey } from '../lib/environment';
 import { fmtClock, fmtMoney, fmtMs, fmtTime, fmtTimeSec, fmtTokens, humanKey, shortModel } from '../lib/format';
 import type { ActionDetailResponse, Names, PortalConfig, StepView } from '../lib/types';
 
@@ -31,11 +32,11 @@ export function ActionDetailBody({ id, compact = false }: { id: string; compact?
   // R16: one view record per opening. Live refreshes of a running action pass refresh=1.
   const opened = useRef<string | null>(null);
   const q = useQuery({
-    queryKey: ['action', id],
-    queryFn: () => {
+    queryKey: environmentQueryKey('action', id),
+    queryFn: ({ queryKey }) => {
       const refresh = opened.current === id;
       opened.current = id;
-      return api<ActionDetailResponse>(`/actions/${id}${refresh ? '?refresh=1' : ''}`);
+      return apiForQuery<ActionDetailResponse>(`/actions/${id}${refresh ? '?refresh=1' : ''}`, queryKey);
     },
     // Running actions keep updating; finished ones are fixed, so no polling and no extra view records.
     refetchInterval: (query) => (query.state.data && query.state.data.action.status === 'in_progress' ? live : false),

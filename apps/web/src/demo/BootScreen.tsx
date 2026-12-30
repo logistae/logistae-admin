@@ -1,7 +1,7 @@
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { useEffect, useState, type ReactNode } from 'react';
 
-/** Waits while the in-page demo builds a week of simulated history. */
+/** Waits while the in-page demo builds isolated Production and Dev histories. */
 export function BootScreen({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -13,7 +13,7 @@ export function BootScreen({ children }: { children: ReactNode }) {
       <Stack align="center" gap="sm">
         <Loader />
         <Text size="sm" c="dimmed">
-          Building a week of simulated Complao traffic…
+          Building simulated Production and Dev traffic…
         </Text>
       </Stack>
     </Center>
