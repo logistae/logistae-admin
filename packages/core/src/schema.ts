@@ -20,15 +20,55 @@ export interface ParseResult {
  * (Lambda writes "2026-11-13T01:31:00.000Z <requestId> INFO {...}"), so we read from the first "{".
  */
 export function parseLogMessage(message: string): ParseResult {
-  const start = message.indexOf('{');
-  if (start < 0) return { error: 'not json' };
-  let raw: unknown;
-  try {
-    raw = JSON.parse(message.slice(start).trim());
-  } catch {
-    return { error: 'invalid json' };
+  const { events, error } = parseLogMessages(message);
+  return events.length ? { event: events[0] } : { error };
+}
+
+/**
+ * Every action log event in one CloudWatch message. A service's output can reach CloudWatch with
+ * other lines stuck to the event's own (a traceback, or a second event), and reading the message
+ * as a single JSON value would drop all of it.
+ */
+export function parseLogMessages(message: string): { events: LogEvent[]; error?: string } {
+  const events: LogEvent[] = [];
+  let error: string | undefined;
+  let at = message.indexOf('{');
+  if (at < 0) return { events, error: 'not json' };
+  while (at >= 0) {
+    const end = objectEnd(message, at);
+    let raw: unknown;
+    try {
+      if (end > at) raw = JSON.parse(message.slice(at, end));
+    } catch {
+      // not JSON after all: look for the next object
+    }
+    if (raw === undefined) {
+      error ??= 'invalid json';
+      at = message.indexOf('{', at + 1);
+      continue;
+    }
+    const parsed = validateEvent(raw);
+    if (parsed.event) events.push(parsed.event);
+    else error ??= parsed.error;
+    at = message.indexOf('{', end);
   }
-  return validateEvent(raw);
+  return events.length ? { events } : { events, error };
+}
+
+/** Index just past the object that opens at `start`, or -1 if it never closes. */
+function objectEnd(s: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i + 1;
+  }
+  return -1;
 }
 
 export function validateEvent(raw: unknown): ParseResult {

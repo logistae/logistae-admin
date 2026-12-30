@@ -4,6 +4,8 @@ export interface Env {
   tableName: string;
   tableNameDev?: string;
   dynamoEndpoint?: string;
+  /** Where the tables are. ACTION_LOG_REGION wins, because some hosts set AWS_REGION to their own region. */
+  awsRegion?: string;
   demo: boolean;
   authDisabled: boolean;
   adminEmail: string;
@@ -28,10 +30,11 @@ export function loadEnv(e: NodeJS.ProcessEnv = process.env): Env {
     tableName: e.TABLE_NAME ?? 'complao-action-log',
     tableNameDev: e.TABLE_NAME_DEV || undefined,
     dynamoEndpoint: e.DYNAMODB_ENDPOINT || undefined,
+    awsRegion: e.ACTION_LOG_REGION || e.AWS_REGION || undefined,
     demo: e.DEMO === '1',
     authDisabled: e.AUTH_DISABLED === '1',
     adminEmail: (e.ADMIN_EMAIL ?? 'admin@complao.com').toLowerCase(),
-    adminPasswordHash: e.ADMIN_PASSWORD_HASH ?? '',
+    adminPasswordHash: (e.ADMIN_PASSWORD_HASH ?? '').replace(/^(['"])(.*)\1$/, '$2'), // some hosts keep a .env file's quotes
     totpSecret: e.ADMIN_TOTP_SECRET ?? '',
     sessionSecret: e.SESSION_SECRET ?? '',
     sessionHours: Number(e.SESSION_HOURS ?? 12),

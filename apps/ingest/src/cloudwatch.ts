@@ -34,22 +34,37 @@ export function cloudWatchSource(opts: CloudWatchSourceOptions): LogSource {
     },
 
     async fetch(group, startMs, endMs, onPage) {
-      let nextToken: string | undefined;
-      do {
-        const r = await client.send(
-          new FilterLogEventsCommand({
-            logGroupName: group,
-            startTime: startMs,
-            endTime: endMs,
-            filterPattern,
-            nextToken,
-            limit: 10_000,
-          }),
-        );
-        const msgs = (r.events ?? []).filter((e) => e.message).map((e) => ({ message: e.message!, timestamp: e.timestamp ?? 0 }));
-        if (msgs.length) await onPage(msgs);
-        nextToken = r.nextToken;
-      } while (nextToken);
+      await readWindow(client, { logGroupName: group, filterPattern, limit: 10_000 }, startMs, endMs, onPage);
     },
   };
+}
+
+type Query = { logGroupName: string; filterPattern: string; limit: number };
+type OnPage = (messages: { message: string; timestamp: number }[]) => Promise<void>;
+
+/**
+ * Read [startMs, endMs]. When a window is busy enough for its events to span more than one page,
+ * FilterLogEvents can skip a few of them between pages (seen on /complao/prod), so such a window
+ * is read again as two halves, until each half's events fit in one page.
+ */
+async function readWindow(client: CloudWatchLogsClient, query: Query, startMs: number, endMs: number, onPage: OnPage): Promise<void> {
+  const seen = new Map<string, { message: string; timestamp: number }>();
+  let pagesWithEvents = 0;
+  let nextToken: string | undefined;
+  do {
+    const r = await client.send(new FilterLogEventsCommand({ ...query, startTime: startMs, endTime: endMs, nextToken }));
+    // An empty page with a token is normal: CloudWatch is still searching. Keep following it.
+    if (r.events?.length) pagesWithEvents++;
+    if (pagesWithEvents > 1 && endMs > startMs) {
+      const middle = Math.floor((startMs + endMs) / 2);
+      await readWindow(client, query, startMs, middle, onPage);
+      await readWindow(client, query, middle + 1, endMs, onPage);
+      return;
+    }
+    for (const e of r.events ?? []) {
+      if (e.message) seen.set(e.eventId ?? `${e.timestamp}:${seen.size}`, { message: e.message, timestamp: e.timestamp ?? 0 });
+    }
+    nextToken = r.nextToken;
+  } while (nextToken);
+  if (seen.size) await onPage([...seen.values()]);
 }

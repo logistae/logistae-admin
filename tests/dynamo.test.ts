@@ -131,6 +131,23 @@ describe('DynamoStore matches MemoryStore', () => {
     expect(await dyn.countViews(A(1))).toBe(1);
   });
 
+  it('keeps the portal\'s own items apart from the collector\'s, as the portal\'s AWS role requires', async () => {
+    const written: string[] = [];
+    const store = new DynamoStore({ tableName: 'complao-test', client });
+    const send = store.doc.send.bind(store.doc) as (c: any) => Promise<any>;
+    store.doc.send = ((c: any) => {
+      if (!/Get|Query/.test(c.constructor.name)) written.push(`${c.constructor.name} ${(c.input.Item ?? c.input.Key).pk}`);
+      return send(c);
+    }) as never;
+    const before = await store.getPull();
+    await store.putPullSetting({ intervalSeconds: 120, paused: true });
+    await store.putConfig(cfg);
+    await store.recordView(A(1), iso(T0));
+    expect(await store.getPull()).toMatchObject({ intervalSeconds: 120, paused: true });
+    expect(written).toEqual(['PutCommand PORTAL', 'PutCommand PORTAL', `PutCommand V#${A(1)}`]);
+    await store.putPullSetting({ intervalSeconds: before.intervalSeconds, paused: before.paused });
+  });
+
   it('runs the real puller against DynamoStore with checkpoints', async () => {
     const dyn = new DynamoStore({ tableName: 'complao-test', client });
     let now = T0 + 3 * 86_400_000;
