@@ -31,7 +31,9 @@ The selected environment is remembered for the current browser tab. A new tab st
 | `apps/ingest` | The scheduled Lambda (section 6.3). Reads each log group from its checkpoint, minus a 2-minute overlap, catches up in bounded windows, honours pause and interval, and pulls twice a minute at the 30-second setting. |
 | `apps/api` | Express API with password + TOTP sign-in (R13). It resolves user IDs to names at read time (R15), records views (R16), and routes each request to its selected environment's store. |
 | `apps/web` | React portal: Mantine 8, mantine-datatable, Mantine Charts, TanStack Query |
-| `infra/template.yaml` | SAM template: table and GSIs with no TTL, the Lambda (reserved concurrency 1, every minute), scoped IAM roles (R14), and App Runner for the portal |
+| `infra/collector.template.yaml` | One environment's collector: its table and four indexes with no TTL, the Lambda (reserved concurrency 1), its roles, an every-minute schedule and an alarm (R14) |
+| `infra/portal-access.yaml` | The one AWS role the portal uses, `logistae-admin-portal`: reads both tables, writes only its own settings and view records |
+| `scripts/build-vercel.mjs`, `apps/api/src/vercel.ts` | The only Vercel-specific code |
 | `tests/` | Acceptance tests mapped to R-numbers (including R22 to R24 for sessions and Live), plus a DynamoDB-emulator run that checks `DynamoStore` gives the same output as `MemoryStore` for every view |
 | `docs/` | The requirements addendum for sessions, Live and multi-person journeys |
 
@@ -49,33 +51,40 @@ Sessions, Live and multi-person journeys are specified in [`docs/requirements-ad
 
 **Settings** covers the pull interval (30 s to 24 h) and pause (R9), the stalled, degraded and session idle/expiry thresholds, display names for action types and components (R12), the AI price table, and the currency. Costs show in AUD with USD in brackets by default; you can change this.
 
-## Deploying to AWS
+## Deploying
+
+Three separate pieces. Nothing in AWS depends on where the portal runs.
+
+**1. Collectors, one stack per environment.** Each reads one log group and writes one table, and neither can touch the other's.
 
 ```bash
-# 1. Secrets for the shared admin login
-npm run setup:admin          # prints ADMIN_PASSWORD_HASH, ADMIN_TOTP_SECRET, SESSION_SECRET and an otpauth link
-aws secretsmanager create-secret --name complao/action-log-portal --secret-string '{"ADMIN_PASSWORD_HASH":"…","ADMIN_TOTP_SECRET":"…","SESSION_SECRET":"…"}'
-
-# 2. Portal image
-docker build -t complao-action-log-portal .
-# push to ECR …
-
-# 3. Table, ingester and portal
-npm run build -w @complao/ingest
-sam deploy -t infra/template.yaml --guided \
-  --parameter-overrides LogGroups=/complao/prod LogGroupPrefix="" PortalImageUri=<ecr-uri> PortalSecretArn=<arn> UserLookupUrl=<read-only lookup>
+npm run build:collector      # writes infra/dist/collector.yaml, with the code inside it
+aws cloudformation deploy --stack-name logistae-action-log-dev --template-file infra/dist/collector.yaml --capabilities CAPABILITY_IAM \
+  --parameter-overrides TableName=complao-action-log-dev FunctionName=complao-action-log-ingest-dev LogGroup=/complao/dev
+aws cloudformation deploy --stack-name logistae-action-log-prod --template-file infra/dist/collector.yaml --capabilities CAPABILITY_IAM \
+  --parameter-overrides TableName=complao-action-log FunctionName=complao-action-log-ingest LogGroup=/complao/prod
 ```
 
-Leave `PortalImageUri` empty to deploy only the table and ingester (Phase 0/1 data before the UI).
+Deploy to dev first. The function's own log should then show `pull complete` with `"groups":1`. The first run reads back 30 days.
 
-**Which logs it reads.** Complao writes one log group per environment, `/complao/dev` and `/complao/prod`, in the same AWS account. A production portal reads **`/complao/prod` only**, which is the template's default: `LogGroups=/complao/prod` names the group exactly and `LogGroupPrefix` is empty. The ingester's role may read only the groups it is configured for.
+**2. The portal's AWS role.** `infra/portal-access.yaml` lets the portal's Vercel project sign in to AWS with short-lived tokens, so there are no AWS keys to store. It trusts production deployments only. `AllowPreview=yes` adds preview deployments, for showing a version before it goes live; set it back afterwards.
 
-- Do not set `LogGroupPrefix=/complao/`: it matches both environments, and dev events would land in the store, which keeps everything (R17).
-- Do not set `LogGroupPrefix=/complao/prod/`: the group has no trailing slash, so the prefix matches nothing. The ingester fails when no group matches, which raises the `IngestErrors` alarm rather than leaving the portal quietly empty.
-- `--guided` saves the answers in `samconfig.toml`; check it holds `LogGroupPrefix=""` before a later redeploy.
-- After deploying, the ingester's own log should show `pull complete` with `"groups":1`.
+**3. The portal**, on any host that runs Node 22:
 
-A dev portal is a separate stack with `LogGroups=/complao/dev`. Its table, function and service names are fixed in the template, so a second stack in the same account needs those made unique first.
+| Host | How |
+| --- | --- |
+| Container or server | The `Dockerfile`, or `npm run build` and `WEB_DIST="$PWD/apps/web/dist" npm start -w @complao/api`. It signs in to AWS through the SDK's standard chain (container role, instance role or profile). |
+| Vercel (today) | Root directory `apps/web`. `apps/web/vercel.json` runs `scripts/build-vercel.mjs`, which wraps the same server in a small entry file. |
+
+Settings, the same everywhere (see `.env.example`):
+
+- `ADMIN_PASSWORD_HASH`, `ADMIN_TOTP_SECRET` and `SESSION_SECRET`: run `npm run setup:admin` to make them. Keep them only in the host's secret settings, never in this repo.
+- `TABLE_NAME`, `TABLE_NAME_DEV` and `ACTION_LOG_REGION`.
+- `AWS_ROLE_ARN`, on Vercel only: the role from step 2.
+
+Without the three sign-in settings the portal refuses to start, so real data is never served without a sign-in. The limit of 10 wrong attempts in 15 minutes is counted per running copy of the server. On a host that runs several copies, that makes the long password and the authenticator code the real protection.
+
+**Moving off Vercel:** run the portal on the new host, change who may assume `logistae-admin-portal`, then delete the two Vercel files.
 
 **User lookup (R15).** Names live in RDS. Set `USER_LOOKUP_FUNCTION` to a small lookup Lambda inside the database's VPC that takes `{"ids": [...]}` and returns `{"<id>": "<name>"}` from a read-only view; the portal invokes it and never connects to RDS. (`USER_LOOKUP_URL` still works for an HTTP endpoint with the same shape.) Names are cached in memory for 5 minutes and are never written to the store. If the lookup is down, the portal shows IDs instead of failing.
 

@@ -1,4 +1,4 @@
-import { ingestEvents, parseLogMessage, type ActionStore, type LogEvent } from '@complao/core/browser';
+import { ingestEvents, parseLogMessages, type ActionStore, type LogEvent } from '@complao/core/browser';
 
 export interface LogSource {
   /** All log groups to read. */
@@ -117,8 +117,8 @@ export async function pullOnce(
         const batch: LogEvent[] = [];
         await source.fetch(group, from, to, async (msgs) => {
           for (const m of msgs) {
-            const p = parseLogMessage(m.message);
-            if (p.event) batch.push(p.event);
+            const { events } = parseLogMessages(m.message);
+            if (events.length) batch.push(...events);
             else result.invalid++;
           }
         });

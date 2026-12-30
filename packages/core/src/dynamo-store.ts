@@ -1,4 +1,4 @@
-import { DynamoDBClient, ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient, ConditionalCheckFailedException, type DynamoDBClientConfig } from '@aws-sdk/client-dynamodb';
 import {
   BatchGetCommand,
   DynamoDBDocumentClient,
@@ -25,9 +25,10 @@ import type { ActionRecord, CostDay, HealthWindow, PortalConfig, PullSetting, Se
  *  Health summary    H#<component>          W#<windowStart>
  *  AI cost per day   COST                   D#<day>
  *  Registry          REG                    T#<type> | C#<component>
- *  Pull setting      SETTINGS               pull
- *  Portal config     SETTINGS               config
- *  Checkpoint        SETTINGS               CKPT#<logGroup>
+ *  Pull setting      PORTAL                 pull           written by the portal only
+ *  Portal config     PORTAL                 config         written by the portal only
+ *  Checkpoint        SETTINGS               CKPT#<logGroup>   written by the collector only
+ *  Last run          SETTINGS               run               written by the collector only
  *  View record (R16) V#<actionId>           <viewedAt>#<rand>
  *  Session (R22)     SS#<sessionId>         #H                         gsi1: SD#<day> / <startedAt>#<id>  (sessions list)
  *  (action header, continued)                                          gsi4: SN#<sessionId> / <startedAt>#<id> (session detail)
@@ -40,6 +41,8 @@ export const KEYS = {
   health: (c: string, w: string) => ({ pk: `H#${c}`, sk: `W#${w}` }),
   cost: (d: string) => ({ pk: 'COST', sk: `D#${d}` }),
   settings: (name: string) => ({ pk: 'SETTINGS', sk: name }),
+  /** The portal's own items. Its AWS role may write this partition and V#<actionId>, nothing else. */
+  portal: (name: 'pull' | 'config') => ({ pk: 'PORTAL', sk: name }),
 };
 
 export interface DynamoStoreOptions {
@@ -47,6 +50,8 @@ export interface DynamoStoreOptions {
   client?: DynamoDBClient;
   endpoint?: string;
   region?: string;
+  /** How to sign in to AWS. Default: the SDK's standard chain (environment, profile, container or instance role). */
+  credentials?: DynamoDBClientConfig['credentials'];
 }
 
 export class DynamoStore implements ActionStore {
@@ -56,7 +61,7 @@ export class DynamoStore implements ActionStore {
 
   constructor(opts: DynamoStoreOptions) {
     this.table = opts.tableName;
-    const client = opts.client ?? new DynamoDBClient({ endpoint: opts.endpoint, region: opts.region });
+    const client = opts.client ?? new DynamoDBClient({ endpoint: opts.endpoint, region: opts.region, credentials: opts.credentials });
     this.doc = DynamoDBDocumentClient.from(client, {
       marshallOptions: { removeUndefinedValues: true, convertClassInstanceToMap: false },
     });
@@ -498,7 +503,7 @@ export class DynamoStore implements ActionStore {
 
   async getPull(): Promise<PullSetting> {
     const [setting, run] = await Promise.all([
-      this.doc.send(new GetCommand({ TableName: this.table, Key: KEYS.settings('pull') })),
+      this.doc.send(new GetCommand({ TableName: this.table, Key: KEYS.portal('pull') })),
       this.doc.send(new GetCommand({ TableName: this.table, Key: KEYS.settings('run') })),
     ]);
     const s = setting.Item ?? {};
@@ -516,7 +521,7 @@ export class DynamoStore implements ActionStore {
   }
 
   async getConfig(): Promise<PortalConfig> {
-    const r = await this.doc.send(new GetCommand({ TableName: this.table, Key: KEYS.settings('config') }));
+    const r = await this.doc.send(new GetCommand({ TableName: this.table, Key: KEYS.portal('config') }));
     return mergeConfig(DEFAULT_CONFIG, (r.Item?.value as Partial<PortalConfig>) ?? undefined);
   }
 
@@ -526,14 +531,14 @@ export class DynamoStore implements ActionStore {
     await this.doc.send(
       new PutCommand({
         TableName: this.table,
-        Item: { ...KEYS.settings('pull'), intervalSeconds: u.intervalSeconds, paused: u.paused, updatedAt: new Date().toISOString() },
+        Item: { ...KEYS.portal('pull'), intervalSeconds: u.intervalSeconds, paused: u.paused, updatedAt: new Date().toISOString() },
       }),
     );
     return this.getPull();
   }
 
   async putConfig(cfg: PortalConfig) {
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: { ...KEYS.settings('config'), value: cfg, updatedAt: new Date().toISOString() } }));
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: { ...KEYS.portal('config'), value: cfg, updatedAt: new Date().toISOString() } }));
   }
 
   async recordView(actionId: string, atIso: string) {

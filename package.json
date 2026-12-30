@@ -9,11 +9,12 @@
   "scripts": {
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w @complao/api\" \"npm run dev -w @complao/web\"",
     "demo": "cross-env STORE=memory DEMO=1 AUTH_DISABLED=1 npm run dev",
-    "build": "npm run build -w @complao/web && npm run build -w @complao/api && npm run build -w @complao/ingest",
+    "build": "npm run build -w @complao/web && npm run build -w @complao/api && npm run build:collector",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "test": "vitest run",
     "setup:admin": "tsx scripts/setup-admin.ts",
-    "deploy:ingest": "npm run build -w @complao/ingest && sam deploy -t infra/template.yaml --guided"
+    "build:collector": "node scripts/build-collector.mjs",
+    "build:vercel": "node scripts/build-vercel.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

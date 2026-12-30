@@ -1,7 +1,7 @@
 /**
  * Creates the action store in local DynamoDB if it is not there yet, with the same keys and
- * four indexes as `ActionStore` in infra/template.yaml. Local only: in AWS the SAM stack
- * creates the table.
+ * four indexes as `ActionStore` in infra/collector.template.yaml. Local only: in AWS the collector
+ * stack creates the table.
  */
 import { CreateTableCommand, DescribeTableCommand, DynamoDBClient, ResourceNotFoundException } from '@aws-sdk/client-dynamodb';
 

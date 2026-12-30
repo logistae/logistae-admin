@@ -4,3 +4,4 @@ dist
 *.log
 .aws-sam
 dist-preview
+.vercel

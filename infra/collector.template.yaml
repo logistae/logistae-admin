@@ -1,0 +1,142 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Logistae admin portal log collector for one environment. Reads one CloudWatch log group
+  every minute and saves action log events in one DynamoDB table. Deploy once for dev and
+  once for prod. Build it with: npm run build:collector
+Parameters:
+  TableName: { Type: String, AllowedPattern: '^complao-action-log(-dev)?$' }
+  FunctionName: { Type: String, AllowedPattern: '^complao-action-log-ingest(-dev)?$' }
+  LogGroup: { Type: String, AllowedValues: [/complao/dev, /complao/prod] }
+  BackfillDays: { Type: Number, Default: 30 }
+  ReserveConcurrency: { Type: String, AllowedValues: ['yes', 'no'], Default: 'yes' }
+Conditions:
+  Reserve: !Equals [!Ref ReserveConcurrency, 'yes']
+Resources:
+  ActionStore:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: gsi1pk, AttributeType: S }
+        - { AttributeName: gsi1sk, AttributeType: S }
+        - { AttributeName: gsi2pk, AttributeType: S }
+        - { AttributeName: gsi2sk, AttributeType: S }
+        - { AttributeName: gsi3pk, AttributeType: S }
+        - { AttributeName: gsi3sk, AttributeType: S }
+        - { AttributeName: gsi4pk, AttributeType: S }
+        - { AttributeName: gsi4sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: gsi1
+          KeySchema: [{ AttributeName: gsi1pk, KeyType: HASH }, { AttributeName: gsi1sk, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+        - IndexName: gsi2
+          KeySchema: [{ AttributeName: gsi2pk, KeyType: HASH }, { AttributeName: gsi2sk, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+        - IndexName: gsi3
+          KeySchema: [{ AttributeName: gsi3pk, KeyType: HASH }, { AttributeName: gsi3sk, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+        - IndexName: gsi4
+          KeySchema: [{ AttributeName: gsi4pk, KeyType: HASH }, { AttributeName: gsi4sk, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+  IngestLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${FunctionName}
+      RetentionInDays: 30
+  IngestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      Policies:
+        - PolicyName: collect-action-log
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: logs:FilterLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroup}:*
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
+                Resource: [!GetAtt ActionStore.Arn, !Sub '${ActionStore.Arn}/index/*']
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt IngestLogs.Arn
+  IngestFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: IngestLogs
+    Properties:
+      FunctionName: !Ref FunctionName
+      Description: Saves Logistae action log events for the admin portal, every minute
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 300
+      Handler: index.handler
+      Role: !GetAtt IngestRole.Arn
+      ReservedConcurrentExecutions: !If [Reserve, 1, !Ref AWS::NoValue]
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ActionStore
+          LOG_GROUPS: !Ref LogGroup
+          INITIAL_BACKFILL_DAYS: !Ref BackfillDays
+      Code:
+        ZipFile: |
+          __INDEX_JS__
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: run-collector
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: lambda:InvokeFunction, Resource: !GetAtt IngestFunction.Arn }
+  EveryMinute:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ${FunctionName}-every-minute
+      ScheduleExpression: rate(1 minute)
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: !GetAtt IngestFunction.Arn
+        RoleArn: !GetAtt ScheduleRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 0 }
+  IngestErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${FunctionName}-errors
+      AlarmDescription: The log collector failed 5 runs in a row. The portal will show stale data.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref IngestFunction }]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+Outputs:
+  TableName: { Value: !Ref ActionStore }
+  FunctionName: { Value: !Ref IngestFunction }

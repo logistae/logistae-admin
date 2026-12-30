@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  What the admin portal may do in AWS: read the two action log tables, and write only its own
+  settings and view records. The role is not tied to a host. Today it trusts the portal's
+  Vercel project; to move the portal, change only who may assume it.
+
+Parameters:
+  VercelTeam:
+    Type: String
+    Description: The team's path in vercel.com/<team>. Also names the sign-in provider (team issuer mode).
+  VercelProject:
+    Type: String
+    Default: logistae-admin
+  AllowPreview:
+    Type: String
+    Default: 'no'
+    AllowedValues: ['yes', 'no']
+    Description: Also trust the project's preview deployments. Only while a version is being shown before release.
+  ProdTable:
+    Type: String
+    Default: complao-action-log
+  DevTable:
+    Type: String
+    Default: complao-action-log-dev
+
+Conditions:
+  Preview: !Equals [!Ref AllowPreview, 'yes']
+
+Resources:
+  VercelProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: !Sub https://oidc.vercel.com/${VercelTeam}
+      ClientIdList: [!Sub 'https://vercel.com/${VercelTeam}']
+
+  PortalRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: logistae-admin-portal
+      Description: Admin portal - reads the action log tables, writes only its own settings and view records.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Fn::Sub:
+          - |
+            {
+              "Version": "2012-10-17",
+              "Statement": [{
+                "Effect": "Allow",
+                "Principal": { "Federated": "${VercelProvider}" },
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": { "StringEquals": {
+                  "oidc.vercel.com/${VercelTeam}:aud": "https://vercel.com/${VercelTeam}",
+                  "oidc.vercel.com/${VercelTeam}:sub": [${Subjects}]
+                } }
+              }]
+            }
+          - Subjects: !If
+              - Preview
+              - !Sub '"owner:${VercelTeam}:project:${VercelProject}:environment:production", "owner:${VercelTeam}:project:${VercelProject}:environment:preview"'
+              - !Sub '"owner:${VercelTeam}:project:${VercelProject}:environment:production"'
+      Policies:
+        - PolicyName: action-log
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadBothTables
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:Query]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProdTable}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProdTable}/index/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DevTable}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DevTable}/index/*
+              # The portal's own items sit in partitions of their own: PORTAL (pull setting and
+              # display settings) and V#<actionId> (view records). Log records can't be written.
+              - Sid: WriteOwnSettingsAndViews
+                Effect: Allow
+                Action: [dynamodb:PutItem]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProdTable}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DevTable}
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['PORTAL', 'V#*']
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+
+Outputs:
+  RoleArn:
+    Value: !GetAtt PortalRole.Arn

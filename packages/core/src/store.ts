@@ -101,7 +101,7 @@ export interface ActionStore {
   getPull(): Promise<PullSetting>;
   getConfig(): Promise<PortalConfig>;
 
-  // ---- portal writes (the only ones the portal role may make, see infra/template.yaml) ----
+  // ---- portal writes (the only ones the portal role may make, see infra/portal-access.yaml) ----
   putPullSetting(update: Pick<PullSetting, 'intervalSeconds' | 'paused'>): Promise<PullSetting>;
   putConfig(cfg: PortalConfig): Promise<void>;
   recordView(actionId: string, atIso: string): Promise<void>;
